@@ -1,6 +1,6 @@
 # Arbitrage Quest
 
-A Pokémon-style adventure about currency arbitrage, built on a real algorithm.
+A story-driven currency-arbitrage strategy game built around a real graph algorithm.
 
 Currencies are collectible coin creatures. A mispriced market is a wild **Glitch**. To defeat it you must find a loop of trades that ends with more money than it started with, which is exactly what the **Bellman-Ford** algorithm detects in the Python backend.
 
@@ -8,9 +8,10 @@ The game is a React + three.js front end with a FastAPI backend, wrapped in a cl
 
 ## How to play
 
-1. **Meet Professor Bellman.** He asks for your name and a few words (an animal, a food, a place...). They come back later in the victory story.
-2. **Pick a route on the 3D map.** Fair Meadow, Glitch Gulch and Wild Grass. Clearing one opens the next.
-3. **Battle.** You start with 1000 in one currency. Choose `TRADE` and swap into another currency. You may trade up to 4 times and must finish back in the currency you started with.
+1. **Meet Professor Bellman.** He asks for your name and words that return, highlighted, in the end-of-match story.
+2. **Pick a route on the living 3D map.** Fair Meadow, Glitch Gulch and Wild Grass. Clearing one opens the next.
+3. **Read the rules before the match.** The briefing explains the route, controls, 90-second timer and worked trade example. The timer begins when you start.
+4. **Battle.** You start with 1,000 in one currency. Each trade shows its rate and the before/after amount. Close a profitable cycle, or correctly walk away from a fair market.
 
 | Menu | What it does |
 |---|---|
@@ -24,6 +25,7 @@ The game is a React + three.js front end with a FastAPI backend, wrapped in a cl
 - A loop that ends with more money damages the Glitch. The best loop in the market deals 100%.
 - A loop that loses money costs 34 capital. Three mistakes and you black out.
 - Defeat the Glitch to earn XP, a badge and a new route. In the calm Fair Meadow, reading the market correctly and running away earns the win.
+- The computer rival finishes at 78 seconds. Faster wins score more. Signed-in matches submit route proofs and server-timed scores to the live leaderboard.
 
 **Controls:** arrow keys and Enter, or click. Escape or Backspace goes back in a menu.
 
@@ -84,6 +86,31 @@ cd ../backend && uvicorn app:app
 
 The backend then serves the game at http://localhost:8000.
 
+## Firebase cloud setup
+
+Cloud accounts, cross-device progress and the realtime leaderboard require a Firebase project. Guest/local play still works without it.
+
+1. Create a project in the [Firebase Console](https://console.firebase.google.com/).
+2. In **Authentication → Sign-in method**, enable **Email/Password**.
+3. Create a **Cloud Firestore** database. Choose a location and start in production mode.
+4. Register a Web App in **Project settings → General**. Copy its web-app config into the matching `VITE_FIREBASE_*` fields in a root `.env` file. Start from `.env.example`. The web API key is client configuration, not an admin secret; restrict it to your app domains in Google Cloud.
+5. In **Project settings → Service accounts**, create a private key for the backend service account. Store its JSON outside this repository. Set `GOOGLE_APPLICATION_CREDENTIALS` in `.env` to that file's absolute path and set `FIREBASE_PROJECT_ID` to your project ID. Never commit or share the service-account JSON.
+6. Install the Firebase CLI, sign in, select your project, and publish the restrictive database rules:
+
+  ```powershell
+  npm install -g firebase-tools
+  firebase login
+  firebase use --add
+  firebase deploy --only firestore:rules
+  ```
+
+7. Copy `.env.example` to `.env` in the repository root and fill in the values. The root `.env` is ignored by Git. Vite exposes only keys prefixed `VITE_`; the backend loads the server settings from the same file.
+8. Restart the backend and frontend. Sign in or create an account on the title screen. Verify a match to create a leaderboard entry; the standings update through Firestore listeners without a reload.
+
+The browser can read the public leaderboard, but Firestore rules deny browser writes to all collections. The FastAPI backend verifies Firebase ID tokens, scopes profile access to the token UID, issues match sessions, checks submitted loops against stored rates and server time, and writes scores/progression using its Admin SDK. A confirmed **New Game** removes the signed-in profile and its leaderboard row.
+
+For deployment, set the same environment variables in the backend host's secret manager, add the production frontend domain to Firebase Authentication's authorized domains, and keep service-account credentials out of the frontend build.
+
 ## Tests
 
 ```bash
@@ -104,10 +131,11 @@ The frontend tests play the whole game (intro, calm route, glitch route, black-o
 
 ## Notes
 
-- Progress is saved in the browser (localStorage). Clear the site data to start over.
+- Guests save progress in localStorage. Signed-in users sync words and verified XP, levels, badges, unlocked routes and discovered profitable loops to Firestore.
 - Sound effects are generated in the browser. Use the button at the top to mute.
 - Fonts load from Google Fonts. Without internet the game falls back to Georgia and Courier.
-- Rates are sample values, not live market data. Fees, spreads and delays are ignored.
+- Rates are generated sample values, not external live forex quotes. Fees, spreads and delays are ignored.
+- Without Firebase credentials, sign-in, cloud progress and the real-player leaderboard are unavailable; guest matches remain local and are not submitted as verified scores.
 
 ## Author
 

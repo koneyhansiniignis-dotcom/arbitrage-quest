@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Html, MeshDistortMaterial, Sparkles } from "@react-three/drei";
 import Coin from "./Coin.jsx";
 import Confetti from "./Confetti.jsx";
 import Lights from "./Lights.jsx";
+import { prefersStill } from "../game/motion.js";
 
 const HOME = new THREE.Vector3(-2.2, 1.1, 2.2);
 const ENEMY = new THREE.Vector3(2.7, 1.5, -3);
@@ -21,48 +22,79 @@ const ease = {
 function Platform({ position, radius }) {
   return (
     <group position={position}>
-      <mesh position={[0, -0.15, 0]}>
-        <cylinderGeometry args={[radius, radius + 0.25, 0.3, 48]} />
-        <meshStandardMaterial color="#b08a3a" metalness={0.9} roughness={0.35} />
+      <mesh position={[0, -0.27, 0]} scale={[radius, 0.42, radius * 0.82]}>
+        <sphereGeometry args={[1, 32, 20]} />
+        <meshStandardMaterial color="#59462d" roughness={0.96} />
       </mesh>
-      <mesh position={[0, 0.01, 0]}>
-        <cylinderGeometry args={[radius - 0.12, radius - 0.12, 0.05, 48]} />
-        <meshStandardMaterial color="#133f31" roughness={0.9} />
+      <mesh position={[0, -0.01, 0]} scale={[radius * 0.88, 0.16, radius * 0.72]}>
+        <sphereGeometry args={[1, 32, 18]} />
+        <meshStandardMaterial color="#35684b" roughness={0.94} />
       </mesh>
-      <mesh position={[0, 0.06, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[radius - 0.35, 0.02, 8, 96]} />
-        <meshStandardMaterial color="#e8c675" emissive="#e8c675" emissiveIntensity={0.6} />
-      </mesh>
+      {Array.from({ length: 7 }, (_, index) => {
+        const angle = (index / 7) * Math.PI * 2;
+        return (
+          <mesh key={index} position={[Math.cos(angle) * radius * 0.74, 0.04, Math.sin(angle) * radius * 0.62]} rotation={[0.12, angle, 0.16]}>
+            <coneGeometry args={[0.07, 0.32 + (index % 3) * 0.06, 5]} />
+            <meshStandardMaterial color={index % 2 ? "#9aad63" : "#648f50"} roughness={0.92} />
+          </mesh>
+        );
+      })}
     </group>
   );
 }
 
 function Floor() {
-  const rings = useRef();
-  useFrame((_, delta) => {
-    rings.current.rotation.z += delta * 0.04;
-  });
+  const stream = useMemo(() => new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-12, -0.32, -4.4),
+    new THREE.Vector3(-7, -0.28, -3.1),
+    new THREE.Vector3(-2, -0.32, -4),
+    new THREE.Vector3(3, -0.28, -3.2),
+    new THREE.Vector3(8, -0.32, -4.4),
+    new THREE.Vector3(12, -0.3, -3.6),
+  ]), []);
+  const water = useMemo(() => new THREE.TubeGeometry(stream, 96, 0.42, 12, false), [stream]);
   return (
     <group>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.4, 0]}>
-        <circleGeometry args={[40, 64]} />
-        <meshStandardMaterial color="#071c15" roughness={1} />
+        <planeGeometry args={[200, 200]} />
+        <meshStandardMaterial color="#173d2e" roughness={1} />
       </mesh>
-      <group ref={rings} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.38, 0]}>
-        {[6, 9, 13].map((radius) => (
-          <mesh key={radius}>
-            <torusGeometry args={[radius, 0.02, 8, 160]} />
-            <meshStandardMaterial color="#8a6c2c" metalness={1} roughness={0.4} />
-          </mesh>
-        ))}
-      </group>
+      <mesh geometry={water}>
+        <meshPhysicalMaterial color="#3e8884" emissive="#15504a" emissiveIntensity={0.32} roughness={0.13} metalness={0.25} transparent opacity={0.88} />
+      </mesh>
     </group>
+  );
+}
+
+function TradeRibbon({ active }) {
+  const material = useRef();
+  const curve = useMemo(() => new THREE.CatmullRomCurve3([
+    new THREE.Vector3(HOME.x, HOME.y + 0.25, HOME.z),
+    new THREE.Vector3(-1.6, 3.8, 0.4),
+    new THREE.Vector3(0.7, 4.1, -1.8),
+    new THREE.Vector3(ENEMY.x, ENEMY.y + 0.15, ENEMY.z),
+  ]), []);
+
+  useFrame(({ clock }) => {
+    if (material.current) {
+      material.current.opacity = active
+        ? prefersStill() ? 0.7 : 0.58 + Math.sin(clock.elapsedTime * 12) * 0.22
+        : 0;
+    }
+  });
+
+  return (
+    <mesh visible={active}>
+      <tubeGeometry args={[curve, 56, 0.045, 8, false]} />
+      <meshBasicMaterial ref={material} color="#9ce8cf" transparent opacity={0.8} depthWrite={false} />
+    </mesh>
   );
 }
 
 function Shards() {
   const group = useRef();
   useFrame(({ clock }) => {
+    if (prefersStill()) return;
     group.current.rotation.y = clock.elapsedTime * 0.9;
     group.current.rotation.x = Math.sin(clock.elapsedTime * 0.7) * 0.4;
   });
@@ -81,7 +113,7 @@ function Shards() {
   );
 }
 
-export function Actors({ current, enemy, enemyHp, cue }) {
+export function Actors({ current, enemy, enemyHp, cue, sticker }) {
   const clock = useThree((state) => state.clock);
   const cueRef = useRef({ name: "idle", t0: 0 });
   const enemyGone = useRef(false);
@@ -120,7 +152,8 @@ export function Actors({ current, enemy, enemyHp, cue }) {
   }, [burst]);
 
   useFrame(({ clock: c, camera }, delta) => {
-    const now = c.elapsedTime;
+    const still = prefersStill();
+    const now = still ? cueRef.current.t0 + 2 : c.elapsedTime;
     const { name, t0 } = cueRef.current;
     const t = now - t0;
 
@@ -210,14 +243,21 @@ export function Actors({ current, enemy, enemyHp, cue }) {
       foeMaterial.current.emissive.set(flash > 0.05 ? "#ffffff" : "#8a1f12");
     }
 
-    camera.position.set(-3.2 + Math.sin(now * 0.3) * 0.3 + (Math.random() - 0.5) * shake, 2.6 + (Math.random() - 0.5) * shake, 7.2);
-    camera.lookAt(1.0, 1.0, -1);
+    let punch = 0;
+    if (name === "strike" && t > 0.62 && t < 0.95) punch = 1.1 * (1 - (t - 0.62) / 0.33);
+    const sway = still ? 0 : Math.sin(now * 0.3) * 0.3;
+    const jolt = still ? 0 : (Math.random() - 0.5) * shake;
+    camera.position.set(-2.8 + sway + jolt + punch * 0.4, 2.9 + jolt, 9.0 - punch * 1.2);
+    camera.lookAt(0.7, 0.9, -1);
   });
 
   return (
     <>
       <group ref={player}>
         <Coin code={shown} />
+        <Html center sprite position={[0, 1.45, 0]} style={{ pointerEvents: "none" }}>
+          <div className="coin-plate">{shown}</div>
+        </Html>
         <mesh ref={glow}>
           <sphereGeometry args={[1.25, 24, 24]} />
           <meshBasicMaterial color="#ff3b2a" transparent opacity={0} depthWrite={false} />
@@ -250,6 +290,9 @@ export function Actors({ current, enemy, enemyHp, cue }) {
             </mesh>
           )}
         </group>
+        <Html center sprite position={[0, 1.7, 0]} style={{ pointerEvents: "none" }}>
+          <div className="coin-plate">{enemy === "glitch" ? "GLITCH" : "STILL"}</div>
+        </Html>
         {enemy === "glitch" ? (
           <>
             {[-0.42, 0.42].map((side) => (
@@ -284,21 +327,33 @@ export function Actors({ current, enemy, enemyHp, cue }) {
         )}
       </group>
 
+      {sticker && (
+        <Html
+          key={sticker.id}
+          center
+          sprite
+          position={sticker.kind === "trade" ? [HOME.x, HOME.y + 1.7, HOME.z] : [ENEMY.x, ENEMY.y + 2.2, ENEMY.z]}
+          style={{ pointerEvents: "none" }}
+        >
+          <div className={`sticker sticker-${sticker.kind}`}>{sticker.text}</div>
+        </Html>
+      )}
       {burst && <Sparkles key={burst.id} position={burst.at} count={60} scale={3} size={9} speed={3} color="#ffd7a0" />}
       <Confetti burst={confetti} />
     </>
   );
 }
 
-export default function BattleScene({ current, enemy, enemyHp, cue }) {
+export default function BattleScene({ current, enemy, enemyHp, cue, sticker }) {
   return (
-    <Canvas camera={{ position: [-3.2, 2.6, 7.2], fov: 42 }} dpr={[1, 2]}>
+    <Canvas camera={{ position: [-2.8, 2.9, 9.0], fov: 46 }} dpr={[1, 1.75]}>
       <Lights />
       <Floor />
       <Platform position={[HOME.x, 0, HOME.z]} radius={2.1} />
       <Platform position={[ENEMY.x, 0, ENEMY.z]} radius={2.4} />
-      <Actors current={current} enemy={enemy} enemyHp={enemyHp} cue={cue} />
-      <Sparkles count={60} scale={[14, 6, 14]} size={3} speed={0.3} color="#e8c675" />
+      <TradeRibbon active={cue.name === "trade" || cue.name === "strike"} />
+      <Actors current={current} enemy={enemy} enemyHp={enemyHp} cue={cue} sticker={sticker} />
+      {!prefersStill() && <Sparkles count={35} scale={[14, 6, 14]} size={2} speed={0.2} color="#d9cf89" />}
     </Canvas>
   );
 }

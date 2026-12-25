@@ -4,15 +4,16 @@ import DialogueBox from "../components/DialogueBox.jsx";
 import Menu from "../components/Menu.jsx";
 import HealthBar from "../components/HealthBar.jsx";
 import RateBook from "../components/RateBook.jsx";
-import { detect, getSample } from "../api.js";
+import { abandonMatch, detect, getSample, recordMatchTrade, startMatch, submitMatch } from "../api.js";
 import { START_MONEY, MAX_TRADES, availableMoves, createBattle, makeTrade } from "../game/battle.js";
 import { creatureFor } from "../game/creatures.js";
 import { levelFromXp } from "../game/store.js";
 import { sfx } from "../game/sfx.js";
+import { MATCH_SECONDS, RIVAL_SECONDS, RIVAL_SCORE, matchScore } from "../game/score.js";
 
 const fmt = (value) => Number(value).toFixed(2);
 
-export default function BattleScreen({ route, save, onFinish, onExit }) {
+export default function BattleScreen({ route, save, onFinish, onExit, cloudEnabled = false }) {
   const [market, setMarket] = useState(null);
   const [battle, setBattle] = useState(null);
   const [display, setDisplay] = useState({ enemyHp: 100, playerHp: 100 });
@@ -21,9 +22,24 @@ export default function BattleScreen({ route, save, onFinish, onExit }) {
   const [cue, setCue] = useState({ id: 0, name: "idle" });
   const [error, setError] = useState("");
   const [rateBookOpen, setRateBookOpen] = useState(false);
+  const [combo, setCombo] = useState(0);
+  const [flash, setFlash] = useState("");
+  const [sticker, setSticker] = useState(null);
+  const [punch, setPunch] = useState(0);
+  const [remaining, setRemaining] = useState(MATCH_SECONDS);
+  const [rivalRemaining, setRivalRemaining] = useState(RIVAL_SECONDS);
+  const [rivalWon, setRivalWon] = useState(false);
+  const [matchId, setMatchId] = useState(null);
+  const [showVersus, setShowVersus] = useState(true);
+  const [powerupsLeft, setPowerupsLeft] = useState(2);
+  const [frozenUntil, setFrozenUntil] = useState(0);
+  const [hintTarget, setHintTarget] = useState("");
   const counter = useRef(0);
   const battleRef = useRef(null);
   const marketRef = useRef(null);
+  const startedAt = useRef(Date.now());
+  const finishRef = useRef(null);
+  const finished = useRef(false);
 
   const fire = useCallback((name) => {
     counter.current += 1;
@@ -43,9 +59,11 @@ export default function BattleScreen({ route, save, onFinish, onExit }) {
     let cancelled = false;
     async function load() {
       try {
-        const sample = await getSample(route.mode);
-        const analysis = await detect(sample.rates, START_MONEY);
+        const match = cloudEnabled ? await startMatch(route.id) : null;
+        const sample = match || await getSample(route.mode);
+        const analysis = match?.analysis || await detect(sample.rates, START_MONEY);
         if (cancelled) return;
+        if (match) setMatchId(match.match_id);
         const state = createBattle(analysis, sample.rates);
         const loaded = { rates: sample.rates, analysis };
         marketRef.current = loaded;
@@ -56,14 +74,14 @@ export default function BattleScreen({ route, save, onFinish, onExit }) {
         const hero = creatureFor(state.start).name;
         const opening = state.isGlitch
           ? [
-              `A wild GLITCH appeared in ${route.name}!`,
-              "Two prices here disagree. Find a loop that ends with more money than you began with.",
-              `Go, ${hero}!`,
+              `Prices in ${route.name} are having a fight. A GLITCH crawled out of the gap.`,
+              "Close a loop that starts and ends in the same coin, with more money than you began with.",
+              `${hero} is already twitching. Don't waste it.`,
             ]
           : [
-              `${route.name} is calm and quiet.`,
-              "A sleepy market snores softly. Every price agrees with every other price.",
-              `Go, ${hero}! But perhaps nothing here needs fighting...`,
+              `${route.name} is snoring. Every quote agrees with every other quote.`,
+              "If the books already balance, the winning move is to walk away.",
+              `${hero} looks bored. That's a clue.`,
             ];
         say(opening, () => setPhase("menu"));
       } catch (problem) {
@@ -74,11 +92,55 @@ export default function BattleScreen({ route, save, onFinish, onExit }) {
     return () => {
       cancelled = true;
     };
-  }, [route.id]);
+  }, [route.id, cloudEnabled]);
 
-  function finish(result) {
-    onFinish({ result, battle: battleRef.current, market: marketRef.current });
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startedAt.current) / 1000);
+      const nextPlayer = Math.max(0, MATCH_SECONDS - elapsed);
+      const nextRival = Math.max(0, RIVAL_SECONDS - elapsed);
+      setRemaining(nextPlayer);
+      setRivalRemaining(nextRival);
+      if (nextRival === 0) setRivalWon(true);
+      if (nextPlayer === 0) finishRef.current?.("timeout");
+    }, 200);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setShowVersus(false), 1500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  async function finish(result) {
+    if (finished.current) return;
+    finished.current = true;
+    const durationSeconds = Math.min(MATCH_SECONDS, Math.floor((Date.now() - startedAt.current) / 1000));
+    const timeLeft = Math.max(0, MATCH_SECONDS - durationSeconds);
+    const report = {
+      result,
+      battle: battleRef.current,
+      market: marketRef.current,
+      remaining: timeLeft,
+      durationSeconds,
+      score: matchScore({ won: result === "win", remaining: timeLeft, playerHp: battleRef.current?.playerHp }),
+      rivalScore: RIVAL_SCORE,
+    };
+    if (matchId) {
+      try {
+        const verified = await submitMatch(matchId, result);
+        report.score = verified.score;
+        report.rivalScore = verified.rival_score;
+        report.durationSeconds = verified.elapsed;
+        report.remaining = Math.max(0, MATCH_SECONDS - verified.elapsed);
+        report.verifiedProfile = verified.profile;
+      } catch (problem) {
+        report.serverError = problem.message;
+      }
+    }
+    onFinish(report);
   }
+  finishRef.current = finish;
 
   function endDialogue() {
     const then = dialogue ? dialogue.then : null;
@@ -86,19 +148,40 @@ export default function BattleScreen({ route, save, onFinish, onExit }) {
     if (then) then();
   }
 
-  function handleTrade(to) {
+  async function handleTrade(to) {
     const from = battle.current;
     const heroName = creatureFor(from).name;
     const before = battle.money;
     const { battle: next, outcome } = makeTrade(battle, to);
-    update(next);
     setPhase("busy");
+    if (matchId) {
+      try {
+        const verified = await recordMatchTrade(matchId, to);
+        if (verified.type !== outcome.type || Math.abs(verified.money - next.money) > 0.02) {
+          throw new Error("The server and local trade books no longer match. This match was not scored.");
+        }
+        if (outcome.type === "hit" && (verified.damage !== outcome.damage || verified.enemy_hp !== next.enemyHp)) {
+          throw new Error("The server's battle result did not match the displayed state. This match was not scored.");
+        }
+        if (outcome.type === "miss" && verified.player_hp !== next.playerHp) {
+          throw new Error("The server's battle result did not match the displayed state. This match was not scored.");
+        }
+      } catch (problem) {
+        setError(problem.message);
+        return;
+      }
+    }
+    update(next);
 
     if (outcome.type === "trade") {
       sfx.coin();
       fire("trade");
+      setSticker({ id: counter.current, kind: "trade", text: `${from} → ${to}` });
       say(
-        [`${heroName} traded ${fmt(before)} ${from} for ${fmt(next.money)} ${to}!`, `It became ${creatureFor(to).name}.`],
+        [
+          `${heroName} traded ${fmt(before)} ${from} at ×${fmt(next.rates[`${from}>${to}`])} for ${fmt(next.money)} ${to}.`,
+          `${save.words?.name || "Trader"}, ${save.words?.verb || "watching"} the tape: ${creatureFor(to).name} is up next.`,
+        ],
         () => setPhase("menu")
       );
       return;
@@ -108,17 +191,23 @@ export default function BattleScreen({ route, save, onFinish, onExit }) {
     const home = battle.start;
 
     if (outcome.type === "hit") {
+      const nextCombo = combo + 1;
       fire("strike");
+      setCombo(nextCombo);
+      setPunch((n) => n + 1);
+      setSticker({ id: counter.current, kind: "hit", text: nextCombo > 1 ? `LOOP x${nextCombo}  +${outcome.damage}%` : `LOOP +${outcome.damage}%` });
       setTimeout(() => {
         sfx.hit();
+        if (nextCombo > 1) sfx.combo(nextCombo);
+        setFlash("hit");
         setDisplay((d) => ({ ...d, enemyHp: next.enemyHp }));
       }, 750);
       const lines = [
         `Loop: ${routeText}`,
-        `${home} ${START_MONEY} became ${home} ${fmt(outcome.final)}!`,
+        `${home} ${START_MONEY} came home as ${home} ${fmt(outcome.final)}. That's the stuff.`,
         outcome.damage >= 100
-          ? "A critical loop! The best one in the whole market!"
-          : `It dealt ${outcome.damage}% damage to the Glitch.`,
+          ? "Best loop in the book. The Glitch just learned arithmetic."
+          : `Glitch took ${outcome.damage}%. Don't get cute — close another if it's still standing.`,
       ];
       say(lines, () => {
         if (!outcome.won) {
@@ -127,7 +216,7 @@ export default function BattleScreen({ route, save, onFinish, onExit }) {
         }
         fire("faintEnemy");
         sfx.win();
-        say(["The wild Glitch was defeated!", "The prices agree again."], () => {
+        say(["Glitch popped. Books agree again. Stamp the file and go home."], () => {
           fire("victory");
           setTimeout(() => finish("win"), 1800);
         });
@@ -136,14 +225,19 @@ export default function BattleScreen({ route, save, onFinish, onExit }) {
     }
 
     fire("hurt");
+    setCombo(0);
+    setPunch((n) => n + 1);
+    setSticker({ id: counter.current, kind: "miss", text: "OOPS" });
     setTimeout(() => {
       sfx.hurt();
+      setFlash("hurt");
       setDisplay((d) => ({ ...d, playerHp: next.playerHp }));
     }, 450);
     const lines = [
       `Loop: ${routeText}`,
-      `${home} ${START_MONEY} became only ${home} ${fmt(outcome.final)}...`,
-      "That loop lost money! Capital -34.",
+      `${home} ${START_MONEY} came back as ${home} ${fmt(outcome.final)}. That's a loss.`,
+      "Fees ate 34 capital. The combo's gone. Try a different chain.",
+      "A losing loop costs 34 capital. The combo is gone. Try a different chain.",
     ];
     say(lines, () => {
       if (!outcome.lost) {
@@ -152,7 +246,7 @@ export default function BattleScreen({ route, save, onFinish, onExit }) {
       }
       fire("faintPlayer");
       sfx.lose();
-      say(["Your capital ran out!", "You blacked out..."], () => setTimeout(() => finish("lose"), 600));
+      say(["Capital's gone. You blacked out on the night desk."], () => setTimeout(() => finish("lose"), 600));
     });
   }
 
@@ -187,13 +281,13 @@ export default function BattleScreen({ route, save, onFinish, onExit }) {
   function run() {
     setPhase("busy");
     if (battle.isGlitch) {
-      say(["You slip away from the Glitch...", "It will still be here when you come back."], () => onExit());
+      say(["You leave the Glitch to sulk. It'll still be here tomorrow."], () => {
+        if (matchId) abandonMatch(matchId).catch(() => {});
+        onExit();
+      });
       return;
     }
-    say(
-      ["You read the market correctly: every loop loses money.", "Walking away was the winning move!"],
-      () => finish("win")
-    );
+    say(["Fair market. Walking away is the win. Stamp it."], () => finish("win"));
   }
 
   function pickMain(index) {
@@ -292,9 +386,38 @@ export default function BattleScreen({ route, save, onFinish, onExit }) {
 
   return (
     <>
-      <div className="scene-layer">
-        <BattleScene current={battle.current} enemy={battle.isGlitch ? "glitch" : "calm"} enemyHp={display.enemyHp} cue={cue} />
+      <div className={`scene-layer${punch ? (punch % 2 ? " stage-punch" : " stage-punch-alt") : ""}`}>
+        <BattleScene
+          current={battle.current}
+          enemy={battle.isGlitch ? "glitch" : "calm"}
+          enemyHp={display.enemyHp}
+          cue={cue}
+          sticker={sticker}
+        />
       </div>
+
+      <div className={`hit-flash ${flash}`} key={flash ? `${flash}-${cue.id}` : "flash"} aria-hidden="true" />
+      <div className="battle-status" aria-label="Battle status">
+        <span className="battle-status-live">● LIVE MARKET</span>
+        <span>{battle.trades.length}/{MAX_TRADES} trades</span>
+        <span className={remaining <= 15 ? "timer-urgent" : ""}>YOU {String(Math.floor(remaining / 60)).padStart(2, "0")}:{String(remaining % 60).padStart(2, "0")}</span>
+        <span>{rivalWon ? "RIVAL FINISHED" : `RIVAL ${String(Math.floor(rivalRemaining / 60)).padStart(2, "0")}:${String(rivalRemaining % 60).padStart(2, "0")}`}</span>
+      </div>
+      <div className="trade-ribbon">
+        {[battle.start, ...battle.trades.map((trade) => trade.to)].map((code, index, codes) => (
+          <span className={index === codes.length - 1 ? "trade-ribbon-on" : ""} key={`${code}-${index}`}>
+            {code}
+          </span>
+        ))}
+      </div>
+      {showVersus && (
+        <div className="versus-splash" aria-label={`${save.name || "Trader"} versus ${enemyName}`}>
+          <span>{save.name || "TRADER"}</span>
+          <strong>VS</strong>
+          <span>{enemyName}</span>
+        </div>
+      )}
+      {combo > 1 && <div className="combo-chip">x{combo} loops</div>}
 
       <div className="hud">
         <div className="foe-box panel">
@@ -311,6 +434,9 @@ export default function BattleScreen({ route, save, onFinish, onExit }) {
           <HealthBar label="CAP" value={display.playerHp} />
           <p className="box-money">
             {fmt(battle.money)} {battle.current}
+            <span className={battle.money >= START_MONEY ? "capital-change gain" : "capital-change loss"}>
+              {battle.money >= START_MONEY ? "+" : ""}{fmt(battle.money - START_MONEY)}
+            </span>
           </p>
           <p className="box-trail">
             {trail} · trade {battle.trades.length}/{MAX_TRADES}

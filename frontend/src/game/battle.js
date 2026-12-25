@@ -22,6 +22,7 @@ export function createBattle(analysis, rates) {
     current: start,
     money: START_MONEY,
     trades: [],
+    tradesLog: [],
     isGlitch: Boolean(best),
     bestMultiplier: best ? best.multiplier : 1,
     enemyHp: 100,
@@ -30,6 +31,8 @@ export function createBattle(analysis, rates) {
     logLens: false,
     attempts: 0,
     found: [],
+    lastAttempt: [],
+    lastAttemptTrades: [],
   };
 }
 
@@ -49,7 +52,7 @@ function resolveStrike(battle) {
   const ratio = battle.money / START_MONEY;
   const route = [battle.start, ...battle.trades.map((trade) => trade.to)];
   const attempts = battle.attempts + 1;
-  const reset = { ...battle, current: battle.start, money: START_MONEY, trades: [], attempts };
+  const reset = { ...battle, current: battle.start, money: START_MONEY, trades: [], attempts, lastAttempt: route, lastAttemptTrades: battle.trades };
 
   if (battle.isGlitch && ratio > 1 + 1e-9) {
     const span = Math.max(battle.bestMultiplier - 1, 1e-9);
@@ -77,6 +80,7 @@ export function makeTrade(battle, to) {
     current: to,
     money: battle.money * rate,
     trades: [...battle.trades, { from: battle.current, to, rate }],
+    tradesLog: [...(battle.tradesLog || []), { from: battle.current, to, rate, before: battle.money, after: battle.money * rate }],
   };
 
   if (to !== battle.start) return { battle: next, outcome: { type: "trade" } };

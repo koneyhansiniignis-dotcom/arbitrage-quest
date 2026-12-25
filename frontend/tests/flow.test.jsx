@@ -39,6 +39,7 @@ describe("full play-through", () => {
   it("plays intro, calm route, then glitch route", async () => {
     localStorage.clear();
     render(<App />);
+    await waitFor(() => screen.getByText("NEW GAME"));
     clickText("NEW GAME");
 
     const answers = { "Your name": "Hansini", "An adjective": "calm", "An animal": "crow", "A verb ending in -ing": "refreshing", "A food": "samosa", "A place": "Hyderabad", "A number": "47", "An exclamation": "Finally!" };
@@ -58,6 +59,8 @@ describe("full play-through", () => {
     expect(saved.words.food).toBe("samosa");
 
     clickText("ENTER ROUTE");
+    await waitFor(() => screen.getByText("Start 90-second match"));
+    clickText("Start 90-second match");
     await waitFor(() => screen.getByTestId("battle-scene"), { timeout: 8000 });
     expect(sceneAttr("data-enemy")).toBe("calm");
     await dialogueUntil(() => screen.queryByText("TRADE"));
@@ -81,6 +84,8 @@ describe("full play-through", () => {
     await waitFor(() => screen.getByText("ENTER ROUTE"));
     expect(screen.getByTestId("map-scene").getAttribute("data-selected")).toBe("1");
     clickText("ENTER ROUTE");
+    await waitFor(() => screen.getByText("Start 90-second match"));
+    clickText("Start 90-second match");
 
     await waitFor(() => screen.getByTestId("battle-scene"), { timeout: 8000 });
     expect(sceneAttr("data-enemy")).toBe("glitch");
@@ -111,9 +116,12 @@ describe("full play-through", () => {
     localStorage.clear();
     localStorage.setItem("arbitrage-quest-save-v1", JSON.stringify({ name: "T", words: {}, xp: 0, badges: [], loops: [], wins: 0, unlocked: 2 }));
     render(<App />);
+    await waitFor(() => screen.getByText("CONTINUE"));
     clickText("CONTINUE");
     await waitFor(() => screen.getByText("ENTER ROUTE"));
     clickText("ENTER ROUTE");
+    await waitFor(() => screen.getByText("Start 90-second match"));
+    clickText("Start 90-second match");
     await waitFor(() => screen.getByTestId("battle-scene"), { timeout: 8000 });
     await dialogueUntil(() => screen.queryByText("TRADE"));
     for (let i = 0; i < 3; i += 1) {

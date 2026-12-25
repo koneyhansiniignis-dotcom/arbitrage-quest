@@ -8,6 +8,9 @@ export const EMPTY_SAVE = {
   loops: [],
   wins: 0,
   unlocked: 1,
+  stars: {},
+  totalScore: 0,
+  bestTime: 0,
 };
 
 export function loadSave() {

@@ -45,6 +45,11 @@ export const sfx = {
     tone(220, 0.12, "sawtooth", 0.05);
     tone(140, 0.2, "sawtooth", 0.05, 0.08);
   },
+  combo: (n) => {
+    const bump = Math.min(n, 5);
+    tone(880 + bump * 80, 0.08, "square", 0.04);
+    tone(1174 + bump * 60, 0.16, "triangle", 0.045, 0.06);
+  },
   hurt: () => {
     tone(160, 0.15, "sawtooth", 0.05);
     tone(110, 0.25, "sawtooth", 0.05, 0.1);
